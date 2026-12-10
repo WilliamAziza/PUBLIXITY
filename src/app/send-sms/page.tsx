@@ -33,7 +33,8 @@ export default function SendSMS() {
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
-  const [progress, setProgress] = useState({ current: 0, total: 0, sent: 0, failed: 0 });
+  const [consentConfirmed, setConsentConfirmed] = useState(false);
+  const [showSendConfirmation, setShowSendConfirmation] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [groups, setGroups] = useState<string[]>([]);
@@ -56,8 +57,7 @@ export default function SendSMS() {
       const uniqueGroups = [...new Set(data.contacts?.map((c: Contact) => c.group).filter(Boolean))];
       setGroups(uniqueGroups as string[]);
       
-      // Select all contacts by default
-      setSelectedContactIds(data.contacts?.map((c: Contact) => c._id) || []);
+      setSelectedContactIds([]);
     } catch (error) {
       console.error('Error fetching contacts:', error);
     } finally {
@@ -124,30 +124,33 @@ export default function SendSMS() {
   };
 
   const toggleSelectAll = () => {
-    const filtered = filterGroup === 'all' 
-      ? contacts 
-      : contacts.filter(c => c.group === filterGroup);
-    
-    if (selectedContactIds.length === filtered.length) {
-      setSelectedContactIds([]);
+    const filteredIds = filteredContacts.map(contact => contact._id);
+    const filteredIdSet = new Set(filteredIds);
+    const allFilteredSelected = filteredIds.length > 0
+      && filteredIds.every(id => selectedContactIds.includes(id));
+
+    if (allFilteredSelected) {
+      setSelectedContactIds(prev => prev.filter(id => !filteredIdSet.has(id)));
     } else {
-      setSelectedContactIds(filtered.map(c => c._id));
+      setSelectedContactIds(prev => [...new Set([...prev, ...filteredIds])]);
     }
+    setConsentConfirmed(false);
   };
 
   const toggleContact = (id: string) => {
     setSelectedContactIds(prev => 
       prev.includes(id) ? prev.filter(c => c !== id) : [...prev, id]
     );
+    setConsentConfirmed(false);
   };
 
   const filteredContacts = filterGroup === 'all'
     ? contacts
     : contacts.filter(c => c.group === filterGroup);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     if (selectedContactIds.length === 0) {
       setError('Please select at least one contact');
       return;
@@ -158,10 +161,21 @@ export default function SendSMS() {
       return;
     }
 
+    if (!consentConfirmed) {
+      setError('Please confirm that the selected recipients have agreed to receive your SMS messages.');
+      return;
+    }
+
+    setError('');
+    setSuccess('');
+    setShowSendConfirmation(true);
+  };
+
+  const confirmSend = async () => {
     setSending(true);
     setError('');
     setSuccess('');
-    setProgress({ current: 0, total: selectedContactIds.length, sent: 0, failed: 0 });
+    setShowSendConfirmation(false);
 
     const selectedContacts = contacts.filter(c => selectedContactIds.includes(c._id));
     const phoneNumbers = selectedContacts.map(c => c.phone);
@@ -183,6 +197,8 @@ export default function SendSMS() {
       if (response.ok) {
         setSuccess(`SMS sent successfully to ${data.sentCount} recipients. ${data.failedCount} failed.`);
         setMessage('');
+        setSelectedContactIds([]);
+        setConsentConfirmed(false);
       } else {
         setError(data.message || 'Failed to send SMS');
       }
@@ -190,9 +206,11 @@ export default function SendSMS() {
       setError('An error occurred while sending SMS');
     } finally {
       setSending(false);
-      setProgress({ current: 0, total: 0, sent: 0, failed: 0 });
     }
   };
+
+  const allFilteredSelected = filteredContacts.length > 0
+    && filteredContacts.every(contact => selectedContactIds.includes(contact._id));
 
   if (status === 'loading' || loading) {
     return (
@@ -249,21 +267,8 @@ export default function SendSMS() {
               </div>
 
               {sending && (
-                <div className="bg-green-50 dark:bg-green-900/20 p-4 rounded-lg">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm text-green-700 dark:text-green-300">
-                      Sending messages...
-                    </span>
-                    <span className="text-sm text-green-700 dark:text-green-300">
-                      {progress.sent}/{progress.total}
-                    </span>
-                  </div>
-                  <div className="w-full bg-green-200 dark:bg-green-800 rounded-full h-2">
-                    <div 
-                      className="bg-green-600 h-2 rounded-full transition-all duration-300"
-                      style={{ width: `${progress.total > 0 ? (progress.sent / progress.total) * 100 : 0}%` }}
-                    />
-                  </div>
+                <div className="bg-green-50 dark:bg-green-900/20 p-4 rounded-lg text-sm text-green-700 dark:text-green-300">
+                  Sending to {selectedContactIds.length} recipients. Keep this page open until sending is complete.
                 </div>
               )}
 
@@ -281,9 +286,21 @@ export default function SendSMS() {
                 </div>
               )}
 
+              <label className="flex items-start gap-3 rounded-lg border border-zinc-200 dark:border-zinc-700 p-4 text-sm text-gray-700 dark:text-gray-300">
+                <input
+                  type="checkbox"
+                  checked={consentConfirmed}
+                  onChange={(e) => setConsentConfirmed(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-zinc-300"
+                />
+                <span>
+                  I confirm all {selectedContactIds.length} selected recipients agreed to receive these SMS messages, and I have excluded anyone who opted out.
+                </span>
+              </label>
+
               <button
                 type="submit"
-                disabled={sending || selectedContactIds.length === 0}
+                disabled={sending || selectedContactIds.length === 0 || !consentConfirmed}
                 className="w-full flex items-center justify-center gap-2 bg-green-600 text-white py-3 px-4 rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {sending ? (
@@ -343,12 +360,12 @@ export default function SendSMS() {
             <div className="flex items-center gap-2 mb-4 p-2 bg-zinc-50 dark:bg-zinc-800 rounded-lg">
               <input
                 type="checkbox"
-                checked={selectedContactIds.length === filteredContacts.length && filteredContacts.length > 0}
+                checked={allFilteredSelected}
                 onChange={toggleSelectAll}
                 className="w-4 h-4 rounded border-zinc-300"
               />
               <span className="text-sm text-gray-600 dark:text-gray-400">
-                Select All ({filteredContacts.length})
+                Select All in this view ({filteredContacts.length})
               </span>
             </div>
 
@@ -360,7 +377,7 @@ export default function SendSMS() {
                       <th className="px-3 py-2 text-left">
                         <input
                           type="checkbox"
-                          checked={selectedContactIds.length === filteredContacts.length && filteredContacts.length > 0}
+                          checked={allFilteredSelected}
                           onChange={toggleSelectAll}
                           className="w-4 h-4 rounded border-zinc-300"
                         />
@@ -402,6 +419,56 @@ export default function SendSMS() {
           </div>
         </div>
       </div>
+
+      {showSendConfirmation && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="send-confirmation-title"
+            className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl dark:bg-zinc-900"
+          >
+            <h2 id="send-confirmation-title" className="text-xl font-semibold text-gray-900 dark:text-white">
+              Review bulk SMS
+            </h2>
+            <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+              You are about to send this message to {selectedContactIds.length} selected recipients.
+            </p>
+            <ul className="mt-3 max-h-32 space-y-1 overflow-y-auto text-sm text-gray-600 dark:text-gray-300">
+              {contacts
+                .filter(contact => selectedContactIds.includes(contact._id))
+                .slice(0, 5)
+                .map(contact => (
+                  <li key={contact._id}>
+                    {contact.name || 'Unnamed contact'} - {contact.phone}
+                  </li>
+                ))}
+              {selectedContactIds.length > 5 && (
+                <li>And {selectedContactIds.length - 5} more...</li>
+              )}
+            </ul>
+            <div className="mt-4 whitespace-pre-wrap rounded-lg bg-zinc-50 p-4 text-sm text-gray-800 dark:bg-zinc-800 dark:text-gray-100">
+              {message}
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setShowSendConfirmation(false)}
+                className="rounded-lg border border-zinc-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-zinc-50 dark:border-zinc-600 dark:text-gray-200 dark:hover:bg-zinc-800"
+              >
+                Go back
+              </button>
+              <button
+                type="button"
+                onClick={confirmSend}
+                className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700"
+              >
+                Confirm and send
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
